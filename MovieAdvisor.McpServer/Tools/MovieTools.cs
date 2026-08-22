@@ -19,7 +19,7 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
                  + "When 'replayed' is true this is the very same list as a moment ago (an identical request "
                  + "repeated within seconds), not fresh movies - say so instead of presenting it as new.")]
     public async Task<object> ListNewMovies(
-        [Description("How many movies to return (1-25, 5 by default).")] int? limit = null,
+        [Description("How many movies to return (1-50, 25 by default).")] int? limit = null,
         [Description("Bypass the configured content filter (excluded languages, genres, special events). False by default.")] bool includeFilteredOut = false,
         CancellationToken cancellationToken = default)
     {

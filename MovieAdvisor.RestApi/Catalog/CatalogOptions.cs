@@ -20,10 +20,10 @@ public sealed class CatalogOptions
     public int RetentionDays { get; set; } = 365;
 
     /// <summary>How many movies a single request hands out when the caller does not say.</summary>
-    public int DefaultLimit { get; set; } = 5;
+    public int DefaultLimit { get; set; } = 25;
 
     /// <summary>Upper bound for the caller-supplied limit.</summary>
-    public int MaxLimit { get; set; } = 25;
+    public int MaxLimit { get; set; } = 50;
 
     /// <summary>
     /// An identical repeated request from the same chat within this window returns the batch it
