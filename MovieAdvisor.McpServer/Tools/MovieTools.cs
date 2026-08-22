@@ -83,15 +83,16 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
         }
     }
 
+    // Only what the model can actually use in a chat message. The movie id and the detail page
+    // URL are deliberately left out: no tool accepts an id, so it could never travel back, and
+    // the URL is pure context weight. The REST API keeps serving both for other callers.
     private static object Describe(MovieDto movie) => new
     {
-        movie.Id,
         movie.Name,
         releaseDate = movie.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         runtimeMinutes = movie.RuntimeInMinutes,
         movie.Language,
         genres = movie.Genres,
-        url = movie.DetailPageUrl,
         poster = movie.PosterUrl,
     };
 
