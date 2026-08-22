@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using MovieAdvisor.RestApi.Catalog;
 using MovieAdvisor.RestApi.Contracts;
 using MovieAdvisor.RestApi.Storage;
@@ -23,7 +23,7 @@ public sealed class CatalogController(
         var result = await refreshService.RefreshAsync(cancellationToken);
         return Ok(new CatalogRefreshResponse(
             result.Fetched,
-            result.InTheatres,
+            result.OnSale,
             result.Added,
             result.Updated,
             result.Pruned,
@@ -40,7 +40,7 @@ public sealed class CatalogController(
 
         return Ok(new CatalogStatusResponse(
             status.MovieCount,
-            status.InTheatresCount,
+            status.OnSaleCount,
             status.LastRefreshUtc,
             hoursSince));
     }

@@ -1,16 +1,19 @@
-using MovieAdvisor.RestApi.Models;
+﻿using MovieAdvisor.RestApi.Models;
 using MovieAdvisor.RestApi.Storage;
 
 namespace MovieAdvisor.RestApi.Contracts;
 
 /// <summary>
 /// What the API exposes about a movie. Deliberately smaller than the provider model: the bot
-/// only needs enough to describe a movie in a chat message.
+/// only needs enough to describe a movie in a chat message. <see cref="IsNowPlaying"/> is part of
+/// that minimum: a movie is offered as soon as its tickets are on sale, so the chat has to be
+/// able to tell a running film from one that can only be booked ahead.
 /// </summary>
 public sealed record MovieDto(
     int Id,
     string Name,
     DateTime? ReleaseDate,
+    bool IsNowPlaying,
     int? RuntimeInMinutes,
     string? Language,
     IReadOnlyList<string> Genres,
@@ -21,6 +24,7 @@ public sealed record MovieDto(
         movie.Id,
         movie.Name,
         movie.ReleaseDate,
+        movie.IsNowPlaying,
         movie.RuntimeInMinutes,
         movie.Language,
         movie.Genres,
@@ -51,7 +55,7 @@ public sealed record ResetHistoryResponse(long ChatId, int Forgotten);
 
 public sealed record CatalogRefreshResponse(
     int Fetched,
-    int InTheatres,
+    int OnSale,
     int Added,
     int Updated,
     int Pruned,
@@ -59,6 +63,6 @@ public sealed record CatalogRefreshResponse(
 
 public sealed record CatalogStatusResponse(
     int MovieCount,
-    int InTheatresCount,
+    int OnSaleCount,
     DateTimeOffset? LastRefreshUtc,
     double? HoursSinceLastRefresh);

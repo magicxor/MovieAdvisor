@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using MovieAdvisor.RestApi.Models;
@@ -19,8 +19,15 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
         "m.id, m.name, m.release_date, m.runtime_minutes, m.language, m.genres, " +
         "m.detail_page_url, m.poster_url, m.is_now_playing, m.has_showtimes, m.is_event, m.is_coming_soon";
 
-    // Newest release first; movies without a release date go last.
-    private const string MovieOrder = "(m.release_date IS NULL), m.release_date DESC, m.name";
+    // Already released first (newest first), then what is still to come (soonest first).
+    // The candidate set includes movies whose tickets are on sale months ahead, so a plain
+    // release_date DESC would rank a 2027 opera encore above everything playing this week.
+    // Movies without a release date go last. Requires @today (see BindToday).
+    private const string MovieOrder =
+        "(m.release_date IS NULL), " +
+        "substr(m.release_date, 1, 10) > @today, " +
+        "CASE WHEN substr(m.release_date, 1, 10) > @today THEN m.release_date END, " +
+        "m.release_date DESC, m.name";
 
     public async Task<CatalogWriteResult> UpsertCatalogAsync(
         IReadOnlyList<Movie> movies,
@@ -116,7 +123,7 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
         await using var connection = await connectionFactory.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        var candidates = await ReadUnshownInTheatresAsync(connection, chatId, cancellationToken);
+        var candidates = await ReadUnshownOnSaleAsync(connection, chatId, now, cancellationToken);
         var eligible = isWorthWatching is null
             ? candidates
             : candidates.Where(isWorthWatching).ToList();
@@ -127,7 +134,7 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
                 connection, chatId, requestKey, now - replayWindow, cancellationToken);
             if (replayedBatchId is not null)
             {
-                var replayedMovies = await ReadBatchMoviesAsync(connection, chatId, replayedBatchId, cancellationToken);
+                var replayedMovies = await ReadBatchMoviesAsync(connection, chatId, replayedBatchId, now, cancellationToken);
                 logger.LogInformation(
                     "Replaying batch {BatchId} with {Count} movie(s) for chat {ChatId}: identical request within {Window}.",
                     replayedBatchId,
@@ -280,18 +287,18 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
         await using var connection = await connectionFactory.OpenAsync(cancellationToken);
 
         int movieCount;
-        int inTheatresCount;
+        int onSaleCount;
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = """
                 SELECT COUNT(*),
-                       COALESCE(SUM(CASE WHEN is_now_playing = 1 AND has_showtimes = 1 THEN 1 ELSE 0 END), 0)
+                       COALESCE(SUM(CASE WHEN has_showtimes = 1 THEN 1 ELSE 0 END), 0)
                 FROM movies;
                 """;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             await reader.ReadAsync(cancellationToken);
             movieCount = reader.GetInt32(0);
-            inTheatresCount = reader.GetInt32(1);
+            onSaleCount = reader.GetInt32(1);
         }
 
         await using (var command = connection.CreateCommand())
@@ -299,27 +306,33 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
             command.CommandText = "SELECT value FROM meta WHERE key = @key;";
             command.Parameters.AddWithValue("@key", LastRefreshKey);
             var value = await command.ExecuteScalarAsync(cancellationToken) as string;
-            return new CatalogStatus(movieCount, inTheatresCount, value is null ? null : ParseTimestamp(value));
+            return new CatalogStatus(movieCount, onSaleCount, value is null ? null : ParseTimestamp(value));
         }
     }
 
-    private static async Task<List<Movie>> ReadUnshownInTheatresAsync(
+    /// <summary>
+    /// The candidates for a chat: everything whose tickets are on sale that the chat has not
+    /// been shown yet. <c>is_now_playing</c> is deliberately not part of the gate — a movie is
+    /// worth offering as soon as its showtimes are bookable, before its run starts.
+    /// </summary>
+    private static async Task<List<Movie>> ReadUnshownOnSaleAsync(
         SqliteConnection connection,
         long chatId,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT {MovieColumns}
             FROM movies m
-            WHERE m.is_now_playing = 1
-              AND m.has_showtimes = 1
+            WHERE m.has_showtimes = 1
               AND NOT EXISTS (
                   SELECT 1 FROM chat_shown_movies s
                   WHERE s.chat_id = @chatId AND s.movie_id = m.id)
             ORDER BY {MovieOrder};
             """;
         command.Parameters.AddWithValue("@chatId", chatId);
+        BindToday(command, now);
         return await ReadMoviesAsync(command, cancellationToken);
     }
 
@@ -345,6 +358,7 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
         SqliteConnection connection,
         long chatId,
         string batchId,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
@@ -357,6 +371,7 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
             """;
         command.Parameters.AddWithValue("@chatId", chatId);
         command.Parameters.AddWithValue("@batchId", batchId);
+        BindToday(command, now);
         return await ReadMoviesAsync(command, cancellationToken);
     }
 
@@ -419,6 +434,15 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
     };
 
     private static object ToDbValue(object? value) => value ?? DBNull.Value;
+
+    /// <summary>
+    /// Binds the date <see cref="MovieOrder"/> splits released from upcoming movies on. Release
+    /// dates are stored as round-trip timestamps, so both sides are compared as yyyy-MM-dd text.
+    /// </summary>
+    private static void BindToday(SqliteCommand command, DateTimeOffset now) =>
+        command.Parameters.AddWithValue(
+            "@today",
+            now.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
     private static string FormatTimestamp(DateTimeOffset value) =>
         value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);

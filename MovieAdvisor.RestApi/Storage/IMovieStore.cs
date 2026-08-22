@@ -1,4 +1,4 @@
-using MovieAdvisor.RestApi.Models;
+﻿using MovieAdvisor.RestApi.Models;
 
 namespace MovieAdvisor.RestApi.Storage;
 
@@ -15,9 +15,10 @@ public interface IMovieStore
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Claims the movies a chat has not been shown yet: in theatres, optionally passing
-    /// isWorthWatching, marked as shown in the same transaction so two concurrent requests
-    /// can never hand out the same movie twice.
+    /// Claims the movies a chat has not been shown yet: everything whose tickets are on sale
+    /// (in theatres or bookable ahead of its run), optionally passing isWorthWatching, marked as
+    /// shown in the same transaction so two concurrent requests can never hand out the same
+    /// movie twice.
     /// </summary>
     Task<NewMoviesBatch> ClaimNewMoviesAsync(
         long chatId,

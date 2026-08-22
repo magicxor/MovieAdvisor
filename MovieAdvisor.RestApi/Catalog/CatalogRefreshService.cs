@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using MovieAdvisor.RestApi.Providers;
 using MovieAdvisor.RestApi.Storage;
 
@@ -28,7 +28,7 @@ public sealed class CatalogRefreshService(
             var startedAt = timeProvider.GetTimestamp();
 
             var movies = await movieProvider.GetMoviesAsync(cancellationToken);
-            var inTheatres = movies.Count(movie => movie is { IsNowPlaying: true, HasShowtimes: true });
+            var onSale = movies.Count(movie => movie.HasShowtimes);
 
             var now = timeProvider.GetUtcNow();
             var written = await store.UpsertCatalogAsync(movies, now, cancellationToken);
@@ -36,18 +36,18 @@ public sealed class CatalogRefreshService(
 
             var result = new CatalogRefreshResult(
                 written.Fetched,
-                inTheatres,
+                onSale,
                 written.Added,
                 written.Updated,
                 pruned,
                 timeProvider.GetElapsedTime(startedAt));
 
             logger.LogInformation(
-                "Catalogue refreshed in {Duration}: {Fetched} movie(s) fetched, {InTheatres} in theatres, "
+                "Catalogue refreshed in {Duration}: {Fetched} movie(s) fetched, {OnSale} with tickets on sale, "
                 + "{Added} new, {Updated} updated, {Pruned} row(s) pruned.",
                 result.Duration,
                 result.Fetched,
-                result.InTheatres,
+                result.OnSale,
                 result.Added,
                 result.Updated,
                 result.Pruned);

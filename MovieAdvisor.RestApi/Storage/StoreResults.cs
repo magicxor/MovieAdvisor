@@ -1,4 +1,4 @@
-using MovieAdvisor.RestApi.Models;
+﻿using MovieAdvisor.RestApi.Models;
 
 namespace MovieAdvisor.RestApi.Storage;
 
@@ -14,4 +14,4 @@ public sealed record NewMoviesBatch(string BatchId, bool Replayed, IReadOnlyList
 /// <summary>A movie already shown to a chat, with the moment it was shown.</summary>
 public sealed record ShownMovie(Movie Movie, DateTimeOffset ShownUtc);
 
-public sealed record CatalogStatus(int MovieCount, int InTheatresCount, DateTimeOffset? LastRefreshUtc);
+public sealed record CatalogStatus(int MovieCount, int OnSaleCount, DateTimeOffset? LastRefreshUtc);
