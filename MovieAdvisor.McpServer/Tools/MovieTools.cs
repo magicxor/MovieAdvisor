@@ -83,9 +83,10 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
         }
     }
 
-    // Only what the model can actually use in a chat message. The movie id and the detail page
-    // URL are deliberately left out: no tool accepts an id, so it could never travel back, and
-    // the URL is pure context weight. The REST API keeps serving both for other callers.
+    // Only what the model can actually use in a chat message. Left out on purpose: the movie id
+    // (no tool accepts one, so it could never travel back), the detail page URL and the poster
+    // URL (the bot delivers images as files from its output directory, never as links, so both
+    // are pure context weight). The REST API still serves all three for other callers.
     private static object Describe(MovieDto movie) => new
     {
         movie.Name,
@@ -93,7 +94,6 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
         runtimeMinutes = movie.RuntimeInMinutes,
         movie.Language,
         genres = movie.Genres,
-        poster = movie.PosterUrl,
     };
 
     private static object Error(Exception e) => e switch
