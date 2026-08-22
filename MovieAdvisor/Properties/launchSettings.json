@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "MovieAdvisor": {
+      "commandName": "Project"
+    },
+    "Container (Dockerfile)": {
+      "commandName": "Docker"
+    }
+  }
+}
