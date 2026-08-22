@@ -1,0 +1,46 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "description": "Local stdio MCP server over the MovieAdvisor REST API: which movies now playing in cinemas a given Telegram chat has not been offered yet, what it was already shown, and a reset of that history.",
+  "name": "io.github.magicxor/MovieAdvisorMcp",
+  "version": "0.1.0-beta",
+  "packages": [
+    {
+      "registryType": "nuget",
+      "identifier": "MovieAdvisorMcp",
+      "version": "0.1.0-beta",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [],
+      "environmentVariables": [
+        {
+          "name": "TELEGRAM_CHAT_ID",
+          "description": "REQUIRED. Telegram chat id this server instance serves, e.g. -1001234567890. Injected per chat by the bot that spawns the agent; the server refuses to start without it. Deliberately not a tool argument: a chat id coming from the model could be silently wrong and no validation could tell.",
+          "isRequired": true
+        },
+        {
+          "name": "MovieAdvisorApi__BaseUrl",
+          "description": "Base URL of the MovieAdvisor REST API (e.g. http://movieadvisor-api:8080).",
+          "isRequired": false,
+          "default": "http://localhost:8080"
+        },
+        {
+          "name": "MovieAdvisorApi__ApiToken",
+          "description": "Bearer token for the REST API, matching its Api:Token setting. Leave empty when the API runs without authentication on a private network.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "MovieAdvisorApi__TimeoutSeconds",
+          "description": "HTTP timeout in seconds for API requests (default 60).",
+          "isRequired": false,
+          "default": "60"
+        }
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/magicxor/MovieAdvisor",
+    "source": "github"
+  }
+}
