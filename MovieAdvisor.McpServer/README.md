@@ -21,8 +21,28 @@ start rather than guessing.
 | `list_shown_movies(days?)` | What this chat was already shown, newest first |
 | `reset_movie_history()` | Forgets the history, so the whole current line-up counts as new again |
 
-Every tool returns `{ "success": false, "error": ..., "statusCode": ... }` instead of throwing,
-so a failing backend turns into something the agent can explain rather than a broken turn.
+## Output format
+
+Movie lists come back as tab-separated text with a header line, not JSON — the field names are
+written once instead of once per row, which halves the payload (a batch of 25 movies: 1667
+characters instead of 3408). `list_new_movies` prefixes two lines of its own:
+
+```
+remaining: 9
+replayed: false
+
+name	releaseDate	runtimeMinutes	language	genres
+SPACE JAM: A NEW LEGACY - Family Favourites	2026-08-22	108	English	Action, Family
+```
+
+An empty result is the single line `(none)`, and a failure is a line starting with `error:`
+instead of a thrown exception, so a broken backend turns into something the agent can explain
+rather than a dead turn.
+
+The delimiter is a tab, not a comma, because movie titles do contain commas and quotes but never
+tabs, so quoting never has to happen in practice. When it does, the table is written by
+[CsvHelper](https://github.com/JoshClose/CsvHelper) and quoted by the usual RFC 4180 rules — a
+title with a tab in it comes out as `"The Good, the Bad<TAB>and the ""Ugly"""`.
 
 ## Configuration
 
