@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="MovieAdvisor.McpServer/MovieAdvisor.McpServer.csproj" Id="de8e4c97-f4ac-457c-abe0-a6aeca91b8ec" />
   <Project Path="MovieAdvisor.RestApi/MovieAdvisor.RestApi.csproj" />
 </Solution>
