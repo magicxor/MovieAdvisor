@@ -1,55 +1,56 @@
 # MovieAdvisor
 
-Сервис, который забирает каталог фильмов из неофициального API Cineplex, держит его в SQLite
-и умеет отвечать на вопрос «какие фильмы этот чат ещё не видел». Каталог обновляется по
-встроенному расписанию (cron), состояние «что кому уже показали» хранится **отдельно по каждому
-Telegram-чату**.
+A service that pulls the movie catalogue from the unofficial Cineplex API, keeps it in SQLite
+and answers one question: **which movies has this chat not been shown yet?** The catalogue is
+refreshed on a built-in cron schedule; the "already shown" state is kept **separately per
+Telegram chat**.
 
-Раньше это была консольная утилита для запуска раз в сутки, которая печатала новинки в stdout.
-Теперь это REST API (`MovieAdvisor.RestApi`), к которому обращается stdio MCP-сервер
-(`MovieAdvisor.McpServer`), а тот уже подключается к AI-боту.
+It used to be a console tool run once a day that printed new releases to stdout. It is now a
+REST API (`MovieAdvisor.RestApi`) called by a stdio MCP server (`MovieAdvisor.McpServer`), which
+in turn plugs into an AI bot.
 
-## Архитектура
+## Architecture
 
-| Интерфейс | Реализация | Назначение |
+| Interface | Implementation | Purpose |
 |---|---|---|
-| `IMovieProvider` | `CineplexMovieProvider` | Каталог фильмов (все поля API + `ExtraFields` для новых) |
-| `ICineplexApiKeyProvider` | `CineplexApiKeyProvider` | Достаёт/кэширует `Ocp-Apim-Subscription-Key`, при 401 обновляет его из бандла сайта |
-| `IMovieFilter` | `ConfigurableMovieFilter` | `IsWorthWatching(Movie)` — стоит ли вообще предлагать фильм |
-| `IMovieStore` | `SqliteMovieStore` | Каталог + история показов по чатам |
+| `IMovieProvider` | `CineplexMovieProvider` | The movie catalogue (every API field, plus `ExtraFields` for whatever the API adds later) |
+| `ICineplexApiKeyProvider` | `CineplexApiKeyProvider` | Supplies and caches `Ocp-Apim-Subscription-Key`; on a 401 it re-scrapes the current key from the website bundle |
+| `IMovieFilter` | `ConfigurableMovieFilter` | `IsWorthWatching(Movie)` — whether a movie is worth offering at all |
+| `IMovieStore` | `SqliteMovieStore` | The catalogue plus the per-chat history of what was shown |
 
-Два независимых потока:
+Two independent flows:
 
-1. **Обновление каталога.** `CatalogRefreshScheduler` (cron внутри процесса) вызывает
-   `CatalogRefreshService`: забрать каталог → upsert в SQLite → подчистить старое. Провайдер
-   недоступен — цикл логирует ошибку и планирует следующий запуск, API продолжает отвечать по
-   уже накопленным данным.
-2. **Запрос от чата.** `POST /api/chats/{chatId}/new-movies` берёт фильмы «в прокате»
-   (`IsNowPlaying && HasShowtimes`), которых этот чат ещё не видел, прогоняет через
-   `IMovieFilter` и в **одной транзакции** отдаёт их и помечает показанными. Один и тот же фильм
-   не может уехать в чат дважды даже при двух одновременных запросах.
+1. **Catalogue refresh.** `CatalogRefreshScheduler` (cron inside the process) calls
+   `CatalogRefreshService`: fetch the catalogue, upsert it into SQLite, prune what has gone
+   stale. If the provider is unreachable, the cycle logs the failure and schedules the next run;
+   the API keeps serving the data it already has.
+2. **A chat request.** `POST /api/chats/{chatId}/new-movies` takes the movies in theatres
+   (`IsNowPlaying && HasShowtimes`) that this chat has not seen, runs them through
+   `IMovieFilter`, and — in a **single transaction** — returns them and marks them as shown. The
+   same movie cannot reach a chat twice, even if two requests arrive at once.
 
-Фильтр применяется в момент запроса, а не при обновлении каталога, — правки `Filter` в конфиге
-действуют сразу, без ожидания следующего refresh.
+The filter runs per request rather than per refresh, so edits to the `Filter` section take
+effect immediately instead of waiting for the next refresh.
 
-## Эндпоинты
+## Endpoints
 
-| Метод | Путь | Что делает |
+| Method | Path | What it does |
 |---|---|---|
-| `POST` | `/api/chats/{chatId}/new-movies?limit=&includeFilteredOut=` | Отдаёт непоказанные фильмы и помечает их показанными. `POST`, потому что меняет состояние |
-| `GET` | `/api/chats/{chatId}/shown-movies?days=&limit=` | Что чату уже показывали, свежее сверху |
-| `DELETE` | `/api/chats/{chatId}/shown-movies` | Забыть историю чата: весь текущий каталог снова «новый» |
-| `POST` | `/api/catalog/refresh` | Обновить каталог прямо сейчас |
-| `GET` | `/api/catalog/status` | Сколько фильмов в базе, сколько в прокате, когда обновлялись |
-| `GET` | `/health` | Health-проба (единственный путь, не требующий токена) |
+| `POST` | `/api/chats/{chatId}/new-movies?limit=&includeFilteredOut=` | Returns the movies this chat has not been shown and marks them as shown. `POST`, because it changes state |
+| `GET` | `/api/chats/{chatId}/shown-movies?days=&limit=` | What the chat was already shown, newest first |
+| `DELETE` | `/api/chats/{chatId}/shown-movies` | Forgets the chat history: the whole current catalogue counts as new again |
+| `POST` | `/api/catalog/refresh` | Refreshes the catalogue right now |
+| `GET` | `/api/catalog/status` | How many movies are stored, how many are in theatres, when they were last refreshed |
+| `GET` | `/health` | Health probe (the only path that never requires the token) |
 
-`chatId` — часть маршрута и приходит от вызывающей стороны. MCP-сервер берёт его из своей
-переменной окружения `TELEGRAM_CHAT_ID`, а не из аргументов инструмента: аргумент модель может
-подставить «валидный, но чужой», и никакой серверной валидацией это не отловить.
+`chatId` is part of the route and comes from the caller. The MCP server takes it from its own
+`TELEGRAM_CHAT_ID` environment variable rather than from a tool argument: an argument is
+something the model can fill in with a valid-but-wrong value, and no server-side validation can
+catch that.
 
-Примеры запросов — в `MovieAdvisor.RestApi/MovieAdvisor.RestApi.http`.
+Ready-made requests live in `MovieAdvisor.RestApi/MovieAdvisor.RestApi.http`.
 
-### Ответ `new-movies`
+### `new-movies` response
 
 ```json
 {
@@ -62,113 +63,120 @@ Telegram-чату**.
 }
 ```
 
-`remaining` — сколько непоказанных ещё осталось (можно предложить «показать ещё»).
-`replayed` — этот батч уже отдавался: см. ниже про окно повтора.
+`remaining` is how many unshown movies are still waiting, so a caller can offer more.
+`replayed` means this batch has been handed out before — see the replay window below.
 
-## Состояние
+## State
 
-SQLite, четыре таблицы: `movies` (каталог), `chat_shown_movies` (что кому показали),
-`chat_batches` (окно повтора), `meta` (время последнего обновления). База включает WAL и
-`busy_timeout`: в неё пишут и планировщик, и параллельные запросы чатов.
+SQLite, four tables: `movies` (the catalogue), `chat_shown_movies` (what was shown to whom),
+`chat_batches` (the replay window) and `meta` (the last refresh time). The database runs in WAL
+mode with a `busy_timeout`: both the scheduler and concurrent chat requests write to it.
 
-**Окно повтора (`Catalog:ReplayWindowSeconds`, по умолчанию 60 с).** Повторный идентичный запрос
-от того же чата в пределах окна возвращает **тот же** батч, а не следующий. Это защита от
-повторного прогона хода у бота: при ошибке квоты модели бот перезапускает весь промпт на
-резервной модели, инструмент вызывается второй раз — и без окна первая порция фильмов оказалась бы
-помечена показанной, но пользователю так и не доехала. Цена — компромисс: если пользователь
-попросит «ещё» быстрее, чем за окно, он получит тот же список с `replayed: true`. Поэтому окно
-короткое; `0` полностью отключает механизм.
+**Replay window (`Catalog:ReplayWindowSeconds`, 60 s by default).** An identical repeated request
+from the same chat inside the window returns **the same** batch instead of the next one. This
+protects against a retried turn: when the model hits a quota error, the bot re-runs the whole
+prompt on a fallback model and the tool is called a second time — without the window, the first
+batch would already be marked as shown while the user never saw it. The trade-off is real: a user
+who asks for more faster than the window gets the same list back with `replayed: true`. That is
+why the window is short; `0` disables the mechanism entirely.
 
-`Catalog:RetentionDays` (365) — фильмы, не встречавшиеся в каталоге дольше этого срока, и записи
-истории старше этого срока удаляются после каждого обновления.
+`Catalog:RetentionDays` (365) — movies that have not appeared in the catalogue for that long, and
+history entries older than that, are deleted after every refresh.
 
-## Конфигурация
+## Configuration
 
-Секции `appsettings.json`; любой параметр переопределяется переменной окружения
+Sections of `appsettings.json`; every key can be overridden by an environment variable
 (`Cineplex__PageSize=50`, `Catalog__RefreshCron=...`).
 
-| Секция | Ключи |
+| Section | Keys |
 |---|---|
-| `Api` | `Token` — общий bearer-токен. Пусто = проверки нет (только для закрытой сети) |
-| `Database` | `FilePath` (относительный путь резолвится от каталога приложения), `BusyTimeoutSeconds` |
+| `Api` | `Token` — shared bearer token. Empty means no authentication (private networks only) |
+| `Database` | `FilePath` (a relative path resolves against the application directory), `BusyTimeoutSeconds` |
 | `Catalog` | `RefreshCron`, `TimeZone`, `RefreshOnStartup`, `RetentionDays`, `DefaultLimit`, `MaxLimit`, `ReplayWindowSeconds`, `DefaultHistoryDays`, `MaxHistoryLimit` |
 | `Cineplex` | `BaseUrl`, `WebsiteUrl`, `SubscriptionKey`, `KeyCacheFilePath`, `Language`, `PageSize` |
 | `Filter` | `ExcludedLanguages`, `ExcludedGenres`, `ExcludedNameSubstrings`, `ExcludeEvents` |
 
-Неверная конфигурация валится на старте (`ValidateOnStart`), а не на первом запросе: пустой
-`BaseUrl`, битое cron-выражение, `DefaultLimit` больше `MaxLimit` и т.п.
+Invalid configuration fails at startup (`ValidateOnStart`) rather than on the first request: an
+empty `BaseUrl`, a broken cron expression, a `DefaultLimit` above `MaxLimit`, and so on.
 
-## Запуск
+## Running
 
 ```bash
-dotnet run --project MovieAdvisor.RestApi
+dotnet run --project MovieAdvisor.RestApi   # http://localhost:5042
 ```
 
-Docker (состояние — на volume, иначе после перезапуска каталог будет пустым до первого обновления):
+Docker (keep the state on a volume, or the catalogue is empty after every restart until the next
+refresh):
 
 ```bash
 docker compose up -d --build
 curl -X POST http://localhost:8080/api/catalog/refresh
-curl "http://localhost:8080/api/chats/-1001234567890/new-movies?limit=5"
+curl -X POST "http://localhost:8080/api/chats/-1001234567890/new-movies?limit=5"
 ```
 
-Volume `movieadvisor-state` монтируется в `/data` и держит `movieadvisor.db` и
-`cineplex-key.json`. Cron живёт внутри процесса — отдельный контейнер с системным cron не нужен;
-если расписанием всё же хочется управлять снаружи, поставьте `Catalog__RefreshOnStartup=false`,
-задайте заведомо редкий `Catalog__RefreshCron` и дёргайте `POST /api/catalog/refresh`.
+Both calls need `-H "Authorization: Bearer <token>"` once `MOVIEADVISOR_API_TOKEN` is set for the
+container.
 
-## MCP-сервер
+The `movieadvisor-state` volume is mounted at `/data` and holds `movieadvisor.db` and
+`cineplex-key.json`. The cron schedule lives inside the process, so no separate container with a
+system cron is needed. To drive the schedule from outside instead, set
+`Catalog__RefreshOnStartup=false`, give `Catalog__RefreshCron` a deliberately rare expression and
+call `POST /api/catalog/refresh` yourself.
 
-`MovieAdvisor.McpServer` — локальный stdio MCP-сервер, который дергает этот API. Он существует,
-чтобы AI-агент в чате мог спросить «какие новинки я ещё не видел» и не мог при этом залезть в
-историю другого чата.
+## MCP server
 
-| Инструмент | Что делает |
+`MovieAdvisor.McpServer` is a local stdio MCP server over this API. It exists so an AI agent in a
+chat can ask "which new movies have I not seen yet" without being able to reach another chat's
+history.
+
+| Tool | What it does |
 |---|---|
-| `list_new_movies(limit?, includeFilteredOut?)` | Непоказанные фильмы в прокате; они же помечаются показанными. `remaining` — сколько ещё осталось, `replayed: true` — это тот же батч, что секунду назад (см. окно повтора) |
-| `list_shown_movies(days?)` | Что этому чату уже показывали |
-| `reset_movie_history()` | Забыть историю чата |
+| `list_new_movies(limit?, includeFilteredOut?)` | Unshown movies in theatres, which are marked as shown in the process. `remaining` is how many are left; `replayed: true` means this is the same batch as a moment ago (see the replay window) |
+| `list_shown_movies(days?)` | What this chat was already shown |
+| `reset_movie_history()` | Forgets the chat history |
 
-Ни один инструмент **не принимает chat id**: сервер обслуживает ровно один чат, а его id берёт из
-переменной окружения `TELEGRAM_CHAT_ID`, которую бот подставляет per-chat при запуске агента.
-Причина именно такая: chat id, переданный аргументом, модель может подставить «валидный, но
-чужой» (устаревший из предыдущего хода или с опечаткой в цифре), и серверной валидацией это
-принципиально не отловить — в отличие от, скажем, путей к файлам. Если переменной нет, она пустая
-или в ней мусор, сервер **не стартует** (fail-closed), а не угадывает: пустая строка — это,
-кстати, единственное, что MCP-хост может сделать с унаследованной переменной, отменить её он не
-может.
+No tool **takes a chat id**. The server serves exactly one chat and reads its id from the
+`TELEGRAM_CHAT_ID` environment variable, which the bot injects per chat when it spawns the agent.
+The reason is specific: a chat id passed as an argument can be filled in by the model with a
+valid-but-wrong value — stale from an earlier turn, or a digit off — and unlike, say, a file path,
+no server-side validation can tell a wrong chat id from a right one. If the variable is missing,
+empty or unparsable, the server **refuses to start** instead of guessing. Empty matters in
+practice: blanking a variable is the only thing an MCP host can do to one it inherited, it cannot
+unset it.
 
-Настройки сервера — `MovieAdvisorApi__BaseUrl`, `MovieAdvisorApi__ApiToken`,
-`MovieAdvisorApi__TimeoutSeconds`; подробности и пример конфига хоста — в
-`MovieAdvisor.McpServer/README.md`.
+Its own settings are `MovieAdvisorApi__BaseUrl`, `MovieAdvisorApi__ApiToken` and
+`MovieAdvisorApi__TimeoutSeconds`; see `MovieAdvisor.McpServer/README.md` for the details and a
+host config example.
 
-## Про API Cineplex и авто-обновление ключа
+## About the Cineplex API and the self-healing key
 
-API неофициальный. `Ocp-Apim-Subscription-Key` — публичный ключ, зашитый в JS-бандл
-cineplex.com. Он **ротируется** (проверено: за сутки ключ в бандле сменился), поэтому сервис
-обновляет его сам и хардкод в конфиге трогать обычно не нужно.
+The API is unofficial. `Ocp-Apim-Subscription-Key` is a public key embedded in the cineplex.com
+JS bundle. It **rotates** (confirmed: the key in the bundle changed within a day), so the service
+refreshes it on its own and the hardcoded value in the config normally never needs touching.
 
-Как это работает (`CineplexApiKeyProvider`):
+How it works (`CineplexApiKeyProvider`):
 
-1. Берётся ключ из кэша (`cineplex-key.json`), а если кэша нет — из `Cineplex:SubscriptionKey`.
-2. Если API отвечает **401/403**, `CineplexMovieProvider` дергает `RefreshKeyAsync`: скачивает
-   главную, находит первичные Next.js-чанки и достаёт из них ключ.
-3. Свежий ключ кэшируется — следующие запуски скрапинг не делают.
+1. The key is taken from the cache (`cineplex-key.json`), or from `Cineplex:SubscriptionKey` when
+   there is no cache yet.
+2. If the API answers **401/403**, `CineplexMovieProvider` calls `RefreshKeyAsync`: it downloads
+   the home page, finds the primary Next.js chunks and extracts the key from them.
+3. The fresh key is cached, so later runs skip the scrape.
 
-Важная тонкость: в бандле лежит **несколько** ключей (по одному на разные бэкенды Cineplex).
-Скрапер выбирает не первый попавшийся, а тот, что расположен ближе всего в исходнике к URL нужного
-API (`.../theatrical/...`) — иначе легко схватить чужой ключ, который для этого эндпоинта может и
-не подойти.
+One subtlety: the bundle carries **several** keys, one per Cineplex backend. The scraper does not
+take the first one it finds but the one sitting closest in the source to the URL of the API we
+need (`.../theatrical/...`) — otherwise it is easy to grab a key belonging to another backend,
+which this endpoint may well reject.
 
-Скрапинг — это **fallback**, а не основной путь: пока текущий ключ валиден, сеть трогается только
-ради самого API.
+Scraping is a **fallback**, not the main path: while the current key works, the only thing
+touched over the network is the API itself.
 
-## Планы расширения
+## Extension ideas
 
-- **IMDB / Rotten Tomatoes**: отдельный `IMovieEnricher` (или декоратор над `IMovieProvider`),
-  обогащающий `Movie` рейтингами; фильтр расширяется полями вида `ImdbRating < 7.0m`. Все поля
-  Cineplex уже прокидываются как есть, неизвестные — в `Movie.ExtraFields`.
-- **Push-уведомления**: в базе есть и каталог, и история по чатам, так что «сам напиши в чат о
-  новинках» — это отдельный потребитель того же стора, а не изменение схемы.
-- **Фильтр по кинотеатру**: у Cineplex есть эндпоинт сеансов по площадке — добавляется как ещё
-  один шаг в `CatalogRefreshService`.
+- **IMDB / Rotten Tomatoes**: a separate `IMovieEnricher` (or a decorator over `IMovieProvider`)
+  that adds ratings to `Movie`, with the filter gaining fields like `ImdbRating < 7.0m`. Every
+  Cineplex field is already passed through as-is, and unknown ones land in `Movie.ExtraFields`.
+- **Push notifications**: the database already holds both the catalogue and the per-chat history,
+  so "post new releases to the chat by yourself" is another consumer of the same store rather
+  than a schema change.
+- **Filtering by cinema**: Cineplex has a showtimes-per-venue endpoint, which fits as one more
+  step in `CatalogRefreshService`.
