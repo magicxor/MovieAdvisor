@@ -23,9 +23,9 @@ start rather than guessing.
 
 ## Output format
 
-Movie lists come back as tab-separated text with a header line, not JSON — the field names are
-written once instead of once per row, which halves the payload (a batch of 25 movies: 1667
-characters instead of 3408). `list_new_movies` prefixes two lines of its own:
+Movie lists come back as tab-separated text with a header line, so the column names are spelled
+out once rather than on every row — a batch of 25 movies stays under 1700 characters.
+`list_new_movies` prefixes two lines of its own:
 
 ```
 remaining: 9
