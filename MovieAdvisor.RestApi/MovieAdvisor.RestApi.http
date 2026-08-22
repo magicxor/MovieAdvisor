@@ -1,0 +1,23 @@
+@MovieAdvisor.RestApi_HostAddress = http://localhost:5042
+@chatId = -1001234567890
+
+### Catalogue state: how many movies are stored and when the cron last refreshed them
+GET {{MovieAdvisor.RestApi_HostAddress}}/api/catalog/status
+Accept: application/json
+
+### Refresh the catalogue now (normally done by the built-in cron schedule)
+POST {{MovieAdvisor.RestApi_HostAddress}}/api/catalog/refresh
+
+### Claim the movies this chat has not been shown yet (marks them as shown)
+POST {{MovieAdvisor.RestApi_HostAddress}}/api/chats/{{chatId}}/new-movies?limit=5
+Accept: application/json
+
+### What this chat was already shown
+GET {{MovieAdvisor.RestApi_HostAddress}}/api/chats/{{chatId}}/shown-movies?days=30
+Accept: application/json
+
+### Forget this chat history, so the whole catalogue counts as new again
+DELETE {{MovieAdvisor.RestApi_HostAddress}}/api/chats/{{chatId}}/shown-movies
+
+### Health (never requires the API token)
+GET {{MovieAdvisor.RestApi_HostAddress}}/health

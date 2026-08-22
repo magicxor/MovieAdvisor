@@ -1,97 +1,149 @@
 # MovieAdvisor
 
-Утилита для запуска раз в сутки (cron / Task Scheduler): забирает каталог фильмов из
-неофициального API Cineplex, находит новинки, вышедшие в прокат, прогоняет их через
-фильтр и шлёт уведомление. Сейчас уведомление — просто вывод в stdout.
+Сервис, который забирает каталог фильмов из неофициального API Cineplex, держит его в SQLite
+и умеет отвечать на вопрос «какие фильмы этот чат ещё не видел». Каталог обновляется по
+встроенному расписанию (cron), состояние «что кому уже показали» хранится **отдельно по каждому
+Telegram-чату**.
+
+Раньше это была консольная утилита для запуска раз в сутки, которая печатала новинки в stdout.
+Теперь это REST API (`MovieAdvisor.RestApi`), к которому обращается stdio MCP-сервер
+(`MovieAdvisor.McpServer`), а тот уже подключается к AI-боту.
 
 ## Архитектура
 
-Все компоненты — за интерфейсами и собираются через DI в `Program.cs`:
-
-| Интерфейс | Текущая реализация | Назначение |
+| Интерфейс | Реализация | Назначение |
 |---|---|---|
-| `IMovieProvider` | `CineplexMovieProvider` | Достаёт каталог фильмов (все поля API + `ExtraFields` для новых полей) |
-| `ICineplexApiKeyProvider` | `CineplexApiKeyProvider` | Достаёт/кэширует `Ocp-Apim-Subscription-Key`, при 401 сам обновляет его из бандла сайта |
-| `IMovieFilter` | `ConfigurableMovieFilter` | `IsWorthWatching(Movie)` — решает, стоит ли уведомлять |
-| `INotificationService` | `ConsoleNotificationService` | Доставка уведомлений (stdout) |
-| `ISeenMoviesStore` | `JsonFileSeenMoviesStore` | Состояние между запусками (JSON-файл) |
+| `IMovieProvider` | `CineplexMovieProvider` | Каталог фильмов (все поля API + `ExtraFields` для новых) |
+| `ICineplexApiKeyProvider` | `CineplexApiKeyProvider` | Достаёт/кэширует `Ocp-Apim-Subscription-Key`, при 401 обновляет его из бандла сайта |
+| `IMovieFilter` | `ConfigurableMovieFilter` | `IsWorthWatching(Movie)` — стоит ли вообще предлагать фильм |
+| `IMovieStore` | `SqliteMovieStore` | Каталог + история показов по чатам |
 
-Оркестратор `MovieCheckRunner` за один запуск: каталог → фильтр «в прокате»
-(`IsNowPlaying && HasShowtimes`) → дифф с состоянием → `IsWorthWatching` → уведомление →
-сохранение состояния. Отфильтрованные фильмы тоже записываются в состояние, чтобы не
-переоценивать их каждый день.
+Два независимых потока:
 
-Логи идут в **stderr**, уведомления — в **stdout**: в кроне stdout можно перенаправлять
-прямо в канал доставки. Ненулевой exit code при ошибке — чтобы планировщик заметил сбой.
+1. **Обновление каталога.** `CatalogRefreshScheduler` (cron внутри процесса) вызывает
+   `CatalogRefreshService`: забрать каталог → upsert в SQLite → подчистить старое. Провайдер
+   недоступен — цикл логирует ошибку и планирует следующий запуск, API продолжает отвечать по
+   уже накопленным данным.
+2. **Запрос от чата.** `POST /api/chats/{chatId}/new-movies` берёт фильмы «в прокате»
+   (`IsNowPlaying && HasShowtimes`), которых этот чат ещё не видел, прогоняет через
+   `IMovieFilter` и в **одной транзакции** отдаёт их и помечает показанными. Один и тот же фильм
+   не может уехать в чат дважды даже при двух одновременных запросах.
 
-## Конфигурация (`appsettings.json`)
+Фильтр применяется в момент запроса, а не при обновлении каталога, — правки `Filter` в конфиге
+действуют сразу, без ожидания следующего refresh.
 
-- `Cineplex` — базовый URL, ключ, язык, размер страницы.
-- `Filter` — `ExcludedLanguages`, `ExcludedGenres`, `ExcludedNameSubstrings`, `ExcludeEvents` (см. пример в файле).
-- `State:FilePath` — путь к JSON-состоянию. Относительный путь резолвится от папки
-  приложения (не от CWD), чтобы крон работал без `cd`.
-- `Runner:NotifyOnFirstRun` — по умолчанию `false`: первый запуск только засеивает
-  состояние (иначе прилетело бы ~50 уведомлений разом).
-- `Runner:RetentionDays` — чистка записей старше N дней.
+## Эндпоинты
 
-Любой параметр можно переопределить переменной окружения: `Cineplex__SubscriptionKey=...`,
-`State__FilePath=/data/seen-movies.json` и т.д.
+| Метод | Путь | Что делает |
+|---|---|---|
+| `POST` | `/api/chats/{chatId}/new-movies?limit=&includeFilteredOut=` | Отдаёт непоказанные фильмы и помечает их показанными. `POST`, потому что меняет состояние |
+| `GET` | `/api/chats/{chatId}/shown-movies?days=&limit=` | Что чату уже показывали, свежее сверху |
+| `DELETE` | `/api/chats/{chatId}/shown-movies` | Забыть историю чата: весь текущий каталог снова «новый» |
+| `POST` | `/api/catalog/refresh` | Обновить каталог прямо сейчас |
+| `GET` | `/api/catalog/status` | Сколько фильмов в базе, сколько в прокате, когда обновлялись |
+| `GET` | `/health` | Health-проба (единственный путь, не требующий токена) |
+
+`chatId` — часть маршрута и приходит от вызывающей стороны. MCP-сервер берёт его из своей
+переменной окружения `TELEGRAM_CHAT_ID`, а не из аргументов инструмента: аргумент модель может
+подставить «валидный, но чужой», и никакой серверной валидацией это не отловить.
+
+Примеры запросов — в `MovieAdvisor.RestApi/MovieAdvisor.RestApi.http`.
+
+### Ответ `new-movies`
+
+```json
+{
+  "chatId": -1001234567890,
+  "batchId": "d92e5e96b227447ea6a99ad3c56b12c2",
+  "replayed": false,
+  "remaining": 35,
+  "movies": [ { "id": 61830, "name": "...", "releaseDate": "...", "runtimeInMinutes": 108,
+               "language": "English", "genres": ["Action"], "detailPageUrl": "...", "posterUrl": "..." } ]
+}
+```
+
+`remaining` — сколько непоказанных ещё осталось (можно предложить «показать ещё»).
+`replayed` — этот батч уже отдавался: см. ниже про окно повтора.
+
+## Состояние
+
+SQLite, четыре таблицы: `movies` (каталог), `chat_shown_movies` (что кому показали),
+`chat_batches` (окно повтора), `meta` (время последнего обновления). База включает WAL и
+`busy_timeout`: в неё пишут и планировщик, и параллельные запросы чатов.
+
+**Окно повтора (`Catalog:ReplayWindowSeconds`, по умолчанию 60 с).** Повторный идентичный запрос
+от того же чата в пределах окна возвращает **тот же** батч, а не следующий. Это защита от
+повторного прогона хода у бота: при ошибке квоты модели бот перезапускает весь промпт на
+резервной модели, инструмент вызывается второй раз — и без окна первая порция фильмов оказалась бы
+помечена показанной, но пользователю так и не доехала. Цена — компромисс: если пользователь
+попросит «ещё» быстрее, чем за окно, он получит тот же список с `replayed: true`. Поэтому окно
+короткое; `0` полностью отключает механизм.
+
+`Catalog:RetentionDays` (365) — фильмы, не встречавшиеся в каталоге дольше этого срока, и записи
+истории старше этого срока удаляются после каждого обновления.
+
+## Конфигурация
+
+Секции `appsettings.json`; любой параметр переопределяется переменной окружения
+(`Cineplex__PageSize=50`, `Catalog__RefreshCron=...`).
+
+| Секция | Ключи |
+|---|---|
+| `Api` | `Token` — общий bearer-токен. Пусто = проверки нет (только для закрытой сети) |
+| `Database` | `FilePath` (относительный путь резолвится от каталога приложения), `BusyTimeoutSeconds` |
+| `Catalog` | `RefreshCron`, `TimeZone`, `RefreshOnStartup`, `RetentionDays`, `DefaultLimit`, `MaxLimit`, `ReplayWindowSeconds`, `DefaultHistoryDays`, `MaxHistoryLimit` |
+| `Cineplex` | `BaseUrl`, `WebsiteUrl`, `SubscriptionKey`, `KeyCacheFilePath`, `Language`, `PageSize` |
+| `Filter` | `ExcludedLanguages`, `ExcludedGenres`, `ExcludedNameSubstrings`, `ExcludeEvents` |
+
+Неверная конфигурация валится на старте (`ValidateOnStart`), а не на первом запросе: пустой
+`BaseUrl`, битое cron-выражение, `DefaultLimit` больше `MaxLimit` и т.п.
 
 ## Запуск
 
 ```bash
-dotnet publish MovieAdvisor -c Release -o out
-./out/MovieAdvisor            # или dotnet out/MovieAdvisor.dll
+dotnet run --project MovieAdvisor.RestApi
 ```
 
-Cron (уведомления в лог-файл):
-
-```
-0 9 * * *  /opt/movieadvisor/MovieAdvisor >> /var/log/movieadvisor/new-movies.log 2>> /var/log/movieadvisor/errors.log
-```
-
-Windows Task Scheduler:
-
-```
-schtasks /Create /TN MovieAdvisor /SC DAILY /ST 09:00 /TR "C:\tools\MovieAdvisor\MovieAdvisor.exe"
-```
-
-Docker (состояние — на volume, иначе каждый запуск будет «первым»):
+Docker (состояние — на volume, иначе после перезапуска каталог будет пустым до первого обновления):
 
 ```bash
-docker build -t movieadvisor -f MovieAdvisor/Dockerfile .
-docker run --rm -v movieadvisor-state:/data -e State__FilePath=/data/seen-movies.json movieadvisor
+docker compose up -d --build
+curl -X POST http://localhost:8080/api/catalog/refresh
+curl "http://localhost:8080/api/chats/-1001234567890/new-movies?limit=5"
 ```
+
+Volume `movieadvisor-state` монтируется в `/data` и держит `movieadvisor.db` и
+`cineplex-key.json`. Cron живёт внутри процесса — отдельный контейнер с системным cron не нужен;
+если расписанием всё же хочется управлять снаружи, поставьте `Catalog__RefreshOnStartup=false`,
+задайте заведомо редкий `Catalog__RefreshCron` и дёргайте `POST /api/catalog/refresh`.
 
 ## Про API Cineplex и авто-обновление ключа
 
 API неофициальный. `Ocp-Apim-Subscription-Key` — публичный ключ, зашитый в JS-бандл
-cineplex.com. Он **ротируется** (проверено: за сутки ключ в бандле сменился), поэтому
-утилита обновляет его сама и хардкод в конфиге трогать обычно не нужно.
+cineplex.com. Он **ротируется** (проверено: за сутки ключ в бандле сменился), поэтому сервис
+обновляет его сам и хардкод в конфиге трогать обычно не нужно.
 
 Как это работает (`CineplexApiKeyProvider`):
 
 1. Берётся ключ из кэша (`cineplex-key.json`), а если кэша нет — из `Cineplex:SubscriptionKey`.
-2. Если API отвечает **401/403**, `CineplexMovieProvider` дергает `RefreshKeyAsync`:
-   скачивает главную, находит первичные Next.js-чанки и достаёт из них ключ.
-3. Свежий ключ кэшируется в `cineplex-key.json` — следующие запуски скрапинг не делают.
+2. Если API отвечает **401/403**, `CineplexMovieProvider` дергает `RefreshKeyAsync`: скачивает
+   главную, находит первичные Next.js-чанки и достаёт из них ключ.
+3. Свежий ключ кэшируется — следующие запуски скрапинг не делают.
 
-Важная тонкость: в бандле лежит **несколько** ключей (по одному на разные бэкенды
-Cineplex). Скрапер выбирает не первый попавшийся, а тот, что расположен ближе всего в
-исходнике к URL нужного API (`.../theatrical/...`) — иначе легко схватить чужой ключ,
-который для этого эндпоинта может и не подойти.
+Важная тонкость: в бандле лежит **несколько** ключей (по одному на разные бэкенды Cineplex).
+Скрапер выбирает не первый попавшийся, а тот, что расположен ближе всего в исходнике к URL нужного
+API (`.../theatrical/...`) — иначе легко схватить чужой ключ, который для этого эндпоинта может и
+не подойти.
 
-Скрапинг — это **fallback**, а не основной путь: пока текущий ключ валиден, сеть трогается
-только ради самого API. Скрапер сломается, только если Cineplex радикально поменяет
-структуру бандла — тогда в лог упадёт внятная ошибка, и достаточно будет поправить
-регэксп/эвристику в `CineplexApiKeyProvider` (или временно вписать рабочий ключ в конфиг).
+Скрапинг — это **fallback**, а не основной путь: пока текущий ключ валиден, сеть трогается только
+ради самого API.
 
 ## Планы расширения
 
-- **Telegram/email**: новая реализация `INotificationService`, замена одной строки в DI.
-- **IMDB / Rotten Tomatoes**: отдельный `IMovieEnricher` (или декоратор над
-  `IMovieProvider`), обогащающий `Movie` рейтингами; фильтр расширяется полями типа
-  `ImdbRating < 7.0m`. Все поля Cineplex уже прокидываются как есть, неизвестные —
-  в `Movie.ExtraFields`.
-- **Фильтр по кинотеатру**: у Cineplex есть эндпоинт сеансов по площадке — добавляется
-  как ещё один шаг в `MovieCheckRunner`.
+- **IMDB / Rotten Tomatoes**: отдельный `IMovieEnricher` (или декоратор над `IMovieProvider`),
+  обогащающий `Movie` рейтингами; фильтр расширяется полями вида `ImdbRating < 7.0m`. Все поля
+  Cineplex уже прокидываются как есть, неизвестные — в `Movie.ExtraFields`.
+- **Push-уведомления**: в базе есть и каталог, и история по чатам, так что «сам напиши в чат о
+  новинках» — это отдельный потребитель того же стора, а не изменение схемы.
+- **Фильтр по кинотеатру**: у Cineplex есть эндпоинт сеансов по площадке — добавляется как ещё
+  один шаг в `CatalogRefreshService`.

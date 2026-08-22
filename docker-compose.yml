@@ -1,0 +1,28 @@
+# Standalone deployment of the REST API. The MCP server is not a service: it is a stdio
+# process the agent harness spawns, so it only needs to reach this API over the network.
+services:
+  movieadvisor-api:
+    build:
+      context: .
+      dockerfile: MovieAdvisor.RestApi/Dockerfile
+    image: movieadvisor-api
+    container_name: movieadvisor-api
+    restart: always
+    environment:
+      # Shared bearer token every caller must present. Empty disables the check, which is only
+      # safe when nothing outside the container network can reach the service.
+      - Api__Token=${MOVIEADVISOR_API_TOKEN:-}
+      # Built-in cron for the catalogue refresh (standard 5-field expression).
+      - Catalog__RefreshCron=${MOVIEADVISOR_REFRESH_CRON:-0 9 * * *}
+      - Catalog__TimeZone=${MOVIEADVISOR_TIMEZONE:-America/Toronto}
+    volumes:
+      # Holds movieadvisor.db and cineplex-key.json (see the Dockerfile).
+      - movieadvisor-state:/data
+    ports:
+      # Only needed when the MCP server runs outside this compose network. When the bot and
+      # this service share a network, drop the mapping and let callers use
+      # http://movieadvisor-api:8080 instead.
+      - "${MOVIEADVISOR_PORT:-8080}:8080"
+
+volumes:
+  movieadvisor-state:
