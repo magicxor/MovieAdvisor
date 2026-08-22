@@ -88,7 +88,7 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
                 upsert.Parameters["@language"].Value = ToDbValue(movie.Language);
                 upsert.Parameters["@genres"].Value = JsonSerializer.Serialize(movie.Genres);
                 upsert.Parameters["@detailPageUrl"].Value = ToDbValue(movie.DetailPageUrl ?? movie.FilmUrl);
-                upsert.Parameters["@posterUrl"].Value = ToDbValue(PickPoster(movie));
+                upsert.Parameters["@posterUrl"].Value = ToDbValue(movie.PosterUrl);
                 upsert.Parameters["@isNowPlaying"].Value = movie.IsNowPlaying;
                 upsert.Parameters["@hasShowtimes"].Value = movie.HasShowtimes;
                 upsert.Parameters["@isEvent"].Value = movie.IsEvent;
@@ -411,15 +411,12 @@ public sealed class SqliteMovieStore(SqliteConnectionFactory connectionFactory, 
         Language = reader.IsDBNull(4) ? null : reader.GetString(4),
         Genres = JsonSerializer.Deserialize<string[]>(reader.GetString(5)) ?? [],
         DetailPageUrl = reader.IsDBNull(6) ? null : reader.GetString(6),
-        MediumPosterImageUrl = reader.IsDBNull(7) ? null : reader.GetString(7),
+        LargePosterImageUrl = reader.IsDBNull(7) ? null : reader.GetString(7),
         IsNowPlaying = reader.GetBoolean(8),
         HasShowtimes = reader.GetBoolean(9),
         IsEvent = reader.GetBoolean(10),
         IsComingSoon = reader.GetBoolean(11),
     };
-
-    private static string? PickPoster(Movie movie) =>
-        movie.MediumPosterImageUrl ?? movie.LargePosterImageUrl ?? movie.SmallPosterImageUrl;
 
     private static object ToDbValue(object? value) => value ?? DBNull.Value;
 

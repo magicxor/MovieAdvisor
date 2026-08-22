@@ -25,7 +25,7 @@ public sealed record MovieDto(
         movie.Language,
         movie.Genres,
         movie.DetailPageUrl,
-        movie.MediumPosterImageUrl);
+        movie.PosterUrl);
 }
 
 /// <summary>

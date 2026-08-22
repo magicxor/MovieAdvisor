@@ -25,6 +25,15 @@ public sealed record Movie
 
     public string? LargePosterImageUrl { get; init; }
 
+    /// <summary>
+    /// The poster to use, largest first (Cineplex serves the same image at 768x1024, 320x470 and
+    /// 130x193). The single source of truth for that preference: only one of the three URLs is
+    /// persisted, so a movie read back from the database carries just that one and callers must
+    /// not reach for a size-specific property themselves.
+    /// </summary>
+    [JsonIgnore]
+    public string? PosterUrl => LargePosterImageUrl ?? MediumPosterImageUrl ?? SmallPosterImageUrl;
+
     public string? BrightcoveVideoId { get; init; }
 
     public string? Language { get; init; }
