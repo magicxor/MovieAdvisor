@@ -1,10 +1,11 @@
-namespace MovieAdvisor.McpServer.Client;
+﻿namespace MovieAdvisor.McpServer.Client;
 
 /// <summary>Mirrors the contracts of MovieAdvisor.RestApi (camelCase JSON).</summary>
 public sealed record MovieDto(
     int Id,
     string Name,
     DateTime? ReleaseDate,
+    bool IsNowPlaying,
     int? RuntimeInMinutes,
     string? Language,
     IReadOnlyList<string> Genres,

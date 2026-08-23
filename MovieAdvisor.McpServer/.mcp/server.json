@@ -1,6 +1,6 @@
-{
+﻿{
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
-  "description": "Local stdio MCP server over the MovieAdvisor REST API: which movies now playing in cinemas a given Telegram chat has not been offered yet, what it was already shown, and a reset of that history.",
+  "description": "Local stdio MCP server over the MovieAdvisor REST API: which movies with tickets on sale (playing now or on presale) a given Telegram chat has not been offered yet, what it was already shown, and a reset of that history.",
   "name": "io.github.magicxor/MovieAdvisorMcp",
   "version": "0.1.0-beta",
   "packages": [

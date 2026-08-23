@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Options;
 using MovieAdvisor.RestApi.Models;
 
 namespace MovieAdvisor.RestApi.Filtering;
@@ -23,7 +23,9 @@ public sealed class ConfigurableMovieFilter : IMovieFilter
 
     public bool IsWorthWatching(Movie movie)
     {
+        // A null runtime never trips the cap: the lifted > operator is false for it.
         if (_options.ExcludeEvents && movie.IsEvent
+            || _options.MaxRuntimeMinutes is { } maxRuntime && movie.RuntimeInMinutes > maxRuntime
             || movie.Language is not null && _excludedLanguages.Contains(movie.Language)
             || movie.Genres.Any(_excludedGenres.Contains)
             || _options.ExcludedNameSubstrings.Any(s => movie.Name.Contains(s, StringComparison.OrdinalIgnoreCase)))

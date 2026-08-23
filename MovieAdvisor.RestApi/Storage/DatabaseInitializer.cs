@@ -1,4 +1,4 @@
-namespace MovieAdvisor.RestApi.Storage;
+﻿namespace MovieAdvisor.RestApi.Storage;
 
 /// <summary>
 /// Creates the schema on startup. Only the movie fields the API serves (plus the ones the
@@ -27,8 +27,13 @@ public sealed class DatabaseInitializer(SqliteConnectionFactory connectionFactor
             last_seen_utc    TEXT    NOT NULL
         );
 
-        CREATE INDEX IF NOT EXISTS ix_movies_in_theatres
-            ON movies (is_now_playing, has_showtimes);
+        -- Candidates are gated on has_showtimes alone, so the old index led with a column the
+        -- query no longer looks at. CREATE INDEX IF NOT EXISTS would keep the stale definition
+        -- under the same name, hence the rename plus the drop.
+        DROP INDEX IF EXISTS ix_movies_in_theatres;
+
+        CREATE INDEX IF NOT EXISTS ix_movies_on_sale
+            ON movies (has_showtimes);
 
         CREATE TABLE IF NOT EXISTS chat_shown_movies (
             chat_id    INTEGER NOT NULL,

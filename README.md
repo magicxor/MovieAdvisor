@@ -1,4 +1,4 @@
-# MovieAdvisor
+﻿# MovieAdvisor
 
 A service that pulls the movie catalogue from the unofficial Cineplex API, keeps it in SQLite
 and answers one question: **which movies has this chat not been shown yet?** The catalogue is
@@ -24,8 +24,10 @@ Two independent flows:
    `CatalogRefreshService`: fetch the catalogue, upsert it into SQLite, prune what has gone
    stale. If the provider is unreachable, the cycle logs the failure and schedules the next run;
    the API keeps serving the data it already has.
-2. **A chat request.** `POST /api/chats/{chatId}/new-movies` takes the movies in theatres
-   (`IsNowPlaying && HasShowtimes`) that this chat has not seen, runs them through
+2. **A chat request.** `POST /api/chats/{chatId}/new-movies` takes the movies whose tickets are
+   on sale (`HasShowtimes`, whether or not they are already running) that this chat has not seen,
+   ordered by what is most immediate — already released newest first, then upcoming soonest
+   first — runs them through
    `IMovieFilter`, and — in a **single transaction** — returns them and marks them as shown. The
    same movie cannot reach a chat twice, even if two requests arrive at once.
 
@@ -40,7 +42,7 @@ effect immediately instead of waiting for the next refresh.
 | `GET` | `/api/chats/{chatId}/shown-movies?days=&limit=` | What the chat was already shown, newest first |
 | `DELETE` | `/api/chats/{chatId}/shown-movies` | Forgets the chat history: the whole current catalogue counts as new again |
 | `POST` | `/api/catalog/refresh` | Refreshes the catalogue right now |
-| `GET` | `/api/catalog/status` | How many movies are stored, how many are in theatres, when they were last refreshed |
+| `GET` | `/api/catalog/status` | How many movies are stored, how many have tickets on sale, when they were last refreshed |
 | `GET` | `/health` | Health probe (the only path that never requires the token) |
 
 `chatId` is part of the route and comes from the caller. The MCP server takes it from its own
@@ -94,7 +96,7 @@ Sections of `appsettings.json`; every key can be overridden by an environment va
 | `Database` | `FilePath` (a relative path resolves against the application directory), `BusyTimeoutSeconds` |
 | `Catalog` | `RefreshCron`, `TimeZone`, `RefreshOnStartup`, `RetentionDays`, `DefaultLimit`, `MaxLimit`, `ReplayWindowSeconds`, `DefaultHistoryDays`, `MaxHistoryLimit` |
 | `Cineplex` | `BaseUrl`, `WebsiteUrl`, `SubscriptionKey`, `KeyCacheFilePath`, `Language`, `PageSize` |
-| `Filter` | `ExcludedLanguages`, `ExcludedGenres`, `ExcludedNameSubstrings`, `ExcludeEvents` |
+| `Filter` | `ExcludedLanguages`, `ExcludedGenres`, `ExcludedNameSubstrings`, `ExcludeEvents`, `MaxRuntimeMinutes` |
 
 Invalid configuration fails at startup (`ValidateOnStart`) rather than on the first request: an
 empty `BaseUrl`, a broken cron expression, a `DefaultLimit` above `MaxLimit`, and so on.
@@ -131,7 +133,7 @@ history.
 
 | Tool | What it does |
 |---|---|
-| `list_new_movies(limit?, includeFilteredOut?)` | Unshown movies in theatres, which are marked as shown in the process. `remaining` is how many are left; `replayed: true` means this is the same batch as a moment ago (see the replay window) |
+| `list_new_movies(limit?, includeFilteredOut?)` | Unshown movies with tickets on sale (`status` tells a film that is already running from one on presale), which are marked as shown in the process. `remaining` is how many are left; `replayed: true` means this is the same batch as a moment ago (see the replay window) |
 | `list_shown_movies(days?)` | What this chat was already shown |
 | `reset_movie_history()` | Forgets the chat history |
 

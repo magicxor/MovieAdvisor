@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using ModelContextProtocol.Server;
 using MovieAdvisor.McpServer.Client;
 using MovieAdvisor.McpServer.Formatting;
@@ -20,7 +20,9 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
     private const string NoRows = "(none)";
 
     [McpServerTool(Name = "list_new_movies")]
-    [Description("Movies now playing in cinemas that this chat has not been offered before. "
+    [Description("Movies this chat has not been offered before, whose tickets are on sale: the 'status' "
+                 + "column is 'now playing' for a film already running and 'presale' for one that can only be "
+                 + "booked ahead of its release date - never present a 'presale' film as playing right now. "
                  + "The returned movies are remembered as shown, so calling this again gives the NEXT ones. "
                  + "Answers with two header lines and then a tab-separated table (first line = column names): "
                  + "'remaining' is how many unshown movies are still waiting, and 'replayed: true' means this is "
@@ -72,7 +74,7 @@ internal sealed class MovieTools(MovieAdvisorApiClient client)
     }
 
     [McpServerTool(Name = "reset_movie_history")]
-    [Description("Forgets everything this chat has been shown, so the whole current cinema line-up counts as "
+    [Description("Forgets everything this chat has been shown, so the whole current line-up counts as "
                  + "new again. Only call this when the user explicitly asks to start over. Answers with the "
                  + "number of forgotten entries.")]
     public async Task<string> ResetMovieHistory(CancellationToken cancellationToken = default)

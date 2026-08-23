@@ -1,8 +1,8 @@
-# MovieAdvisorMcp
+﻿# MovieAdvisorMcp
 
 Local stdio MCP server over the [MovieAdvisor](https://github.com/magicxor/MovieAdvisor) REST
-API. It answers one question for an AI agent in a chat: **which movies now playing in cinemas
-has this chat not been offered yet?**
+API. It answers one question for an AI agent in a chat: **which movies with tickets on sale —
+playing now or still on presale — has this chat not been offered yet?**
 
 The interesting part is where the chat identity comes from. The server serves exactly one
 Telegram chat, taken from its `TELEGRAM_CHAT_ID` environment variable, which the bot injects per
