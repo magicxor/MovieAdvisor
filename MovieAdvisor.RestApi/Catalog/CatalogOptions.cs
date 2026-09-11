@@ -32,7 +32,7 @@ public sealed class CatalogOptions
     /// seconds) without swallowing the movies of the first attempt. Keep it short: a user asking
     /// for more movies right away would otherwise see the same batch again. 0 disables replay.
     /// </summary>
-    public int ReplayWindowSeconds { get; set; } = 60;
+    public int ReplayWindowSeconds { get; set; } = 3;
 
     /// <summary>Default number of days the shown-movies history looks back.</summary>
     public int DefaultHistoryDays { get; set; } = 30;

@@ -74,7 +74,7 @@ SQLite, four tables: `movies` (the catalogue), `chat_shown_movies` (what was sho
 `chat_batches` (the replay window) and `meta` (the last refresh time). The database runs in WAL
 mode with a `busy_timeout`: both the scheduler and concurrent chat requests write to it.
 
-**Replay window (`Catalog:ReplayWindowSeconds`, 60 s by default).** An identical repeated request
+**Replay window (`Catalog:ReplayWindowSeconds`, 3 s by default).** An identical repeated request
 from the same chat inside the window returns **the same** batch instead of the next one. This
 protects against a retried turn: when the model hits a quota error, the bot re-runs the whole
 prompt on a fallback model and the tool is called a second time — without the window, the first
